@@ -36,3 +36,16 @@ def test_semantic_cache_hits_on_masked_prompt():
     hit = cache.get("请总结 <PERSON_1> 的报错日志")
     assert hit is not None
     assert "<PERSON_1>" in hit.response_text
+
+
+def test_compressor_collapses_deep_stack_frames_without_losing_placeholders():
+    compressor = ContextCompressor(min_chars=50)
+    frames = [f'  File "app/mod_{i}.py", line {10 + i}' for i in range(16)]
+    frames[8] = '  File "app/mod_8.py", line 18'
+    text = "Traceback (most recent call last):\n" + "\n".join(frames) + "\nValueError: bad <SECRET_1>"
+    compressed = compressor.compress_text(text)
+
+    assert "stack frames omitted" in compressed
+    assert "<SECRET_1>" in compressed
+    assert len(compressed) < len(text)
+

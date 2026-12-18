@@ -51,5 +51,7 @@ class RouteMetricEvent(BaseModel):
     latency_ms: float
     route_score: int
     route_reasons: list[str] = Field(default_factory=list)
+    raw_preview: str = ""
     masked_preview: str = ""
     rehydrated_preview: str = ""
+    pii_tags: list[str] = Field(default_factory=list)

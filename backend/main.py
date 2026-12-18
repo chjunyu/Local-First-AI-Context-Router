@@ -126,6 +126,7 @@ async def chat_completions(body: ChatCompletionRequest) -> Any:
 
     raw_messages = [m.model_dump(exclude_none=True) for m in body.messages]
     raw_tokens = count_messages_tokens(raw_messages)
+    raw_last_prompt = _last_user_content(raw_messages)
 
     # 1. Mask PII across the full conversation history BEFORE cache lookup
     vault = PIIVault()
@@ -153,8 +154,10 @@ async def chat_completions(body: ChatCompletionRequest) -> Any:
                 latency_ms=latency_ms,
                 route_score=0,
                 route_reasons=[f"Semantic cache hit (sim={hit.similarity})"],
-                masked_preview=masked_last_prompt[:160],
-                rehydrated_preview=rehydrated_reply[:160],
+                raw_preview=raw_last_prompt[:280],
+                masked_preview=masked_last_prompt[:280],
+                rehydrated_preview=rehydrated_reply[:280],
+                pii_tags=vault.masked_tags,
             )
             await metrics_hub.record_and_broadcast(event)
 
@@ -263,8 +266,10 @@ async def chat_completions(body: ChatCompletionRequest) -> Any:
                 latency_ms=latency_ms,
                 route_score=decision.score,
                 route_reasons=decision.reasons,
-                masked_preview=masked_last_prompt[:160],
-                rehydrated_preview=full_rehydrated_reply[:160],
+                raw_preview=raw_last_prompt[:280],
+                masked_preview=masked_last_prompt[:280],
+                rehydrated_preview=full_rehydrated_reply[:280],
+                pii_tags=vault.masked_tags,
             )
             await metrics_hub.record_and_broadcast(event)
 
@@ -298,8 +303,10 @@ async def chat_completions(body: ChatCompletionRequest) -> Any:
         latency_ms=latency_ms,
         route_score=decision.score,
         route_reasons=decision.reasons,
-        masked_preview=masked_last_prompt[:160],
-        rehydrated_preview=rehydrated_reply[:160],
+        raw_preview=raw_last_prompt[:280],
+        masked_preview=masked_last_prompt[:280],
+        rehydrated_preview=rehydrated_reply[:280],
+        pii_tags=vault.masked_tags,
     )
     await metrics_hub.record_and_broadcast(event)
 

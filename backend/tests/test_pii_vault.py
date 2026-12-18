@@ -59,3 +59,57 @@ def test_streaming_rehydrator_does_not_stall_code_operators_or_html():
     out = "".join(rehydrator.feed(c) for c in chunks) + rehydrator.flush()
 
     assert out == "if a < b and <div>李四</div>: pass"
+
+
+def test_luhn_bankcard_and_gb11643_idcard_checksum_validation():
+    vault = PIIVault()
+    # 110105199003071239 is GB11643-1999 valid; 110105199003071230 is invalid
+    # 4532015112830366 is Luhn valid; 4532015112830367 is Luhn invalid
+    raw = (
+        "身份证: 110105199003071239，假编号: 110105199003071230，"
+        "银行卡: 4532015112830366，流水号: 4532015112830367，"
+        "password=SuperSecret99"
+    )
+    masked = vault.mask_text(raw)
+
+    assert "110105199003071239" not in masked
+    assert "<IDCARD_1>" in masked
+    assert "110105199003071230" in masked  # invalid checksum not falsely masked
+
+    assert "4532015112830366" not in masked
+    assert "<BANKCARD_1>" in masked
+    assert "4532015112830367" in masked  # invalid Luhn not falsely masked
+
+    assert "SuperSecret99" not in masked
+    assert "password=<SECRET_1>" in masked
+    assert vault.rehydrate_text(masked) == raw
+
+
+def test_mask_messages_covers_tool_calls_and_streaming_bankcard():
+    vault = PIIVault()
+    messages = [
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {
+                        "name": "verify_card",
+                        "arguments": '{"card": "4532015112830366", "ip": "10.20.30.40"}',
+                    },
+                }
+            ],
+        }
+    ]
+    masked = vault.mask_messages(messages)
+    args = masked[0]["tool_calls"][0]["function"]["arguments"]
+    assert "<BANKCARD_1>" in args
+    assert "<IPV4_1>" in args
+
+    rehydrator = StreamingRehydrator(vault.mapping)
+    chunks = ["Card ", "<BANK", "CARD_1>", " on ", "<IP", "V4_1>"]
+    out = "".join(rehydrator.feed(c) for c in chunks) + rehydrator.flush()
+    assert out == "Card 4532015112830366 on 10.20.30.40"
+

@@ -17,17 +17,47 @@ class CompressionResult:
 class ContextCompressor:
     """
     Fast, zero-GPU context compressor:
+    - Protects all PII placeholders (<TAG_N>) before any trimming and verifies integrity after
     - Deduplicates repeated consecutive log lines
-    - Collapses excessive blank lines and trailing whitespace
+    - Collapses overly deep stack traces (>12 frames) while keeping head & tail context
     - Removes decorative comment dividers (e.g., # ----- or // =====)
-    - Preserves all PII placeholders (<TAG_N>) intact
+    - Collapses excessive blank lines and trailing whitespace
     """
 
     _DECORATIVE_COMMENT_RE = re.compile(r"^\s*(?:#|//|/\*|\*)\s*[-=*_~]{4,}\s*(?:\*/)?\s*$")
     _MULTI_BLANK_RE = re.compile(r"\n{3,}")
+    _STACK_FRAME_RE = re.compile(r'^\s*(?:File ".*", line \d+|at\s+\S+\s*\(.*\))\s*$')
 
     def __init__(self, min_chars: int = 300) -> None:
         self.min_chars = min_chars
+
+    @staticmethod
+    def _collapse_deep_frames(lines: list[str]) -> list[str]:
+        """Collapse contiguous blocks of >12 stack-trace frames to head(4) + tail(4)."""
+        out: list[str] = []
+        frame_run: list[str] = []
+
+        def _flush_run() -> None:
+            nonlocal frame_run
+            if len(frame_run) > 12:
+                omitted = len(frame_run) - 8
+                out.extend(frame_run[:4])
+                out.append(f"  ... [{omitted} stack frames omitted]")
+                out.extend(frame_run[-4:])
+            else:
+                out.extend(frame_run)
+            frame_run = []
+
+        for line in lines:
+            if ContextCompressor._STACK_FRAME_RE.match(line):
+                frame_run.append(line)
+            else:
+                if frame_run:
+                    _flush_run()
+                out.append(line)
+        if frame_run:
+            _flush_run()
+        return out
 
     def compress_text(self, text: str) -> str:
         if not text or len(text) < self.min_chars:
@@ -72,12 +102,18 @@ class ContextCompressor:
         if repeat_count > 0:
             cleaned.append(f"... [repeated {repeat_count} more times]")
 
+        cleaned = self._collapse_deep_frames(cleaned)
+
         result = "\n".join(cleaned)
         result = self._MULTI_BLANK_RE.sub("\n\n", result).strip()
 
-        # Restore protected placeholders
+        # Restore protected placeholders and verify none were lost
         for token, original in protected.items():
-            result = result.replace(token, original)
+            if token in result:
+                result = result.replace(token, original)
+            else:
+                # Fallback safety: never drop a placeholder if it was inside a collapsed frame
+                result = f"{result}\n[preserved: {original}]"
 
         return result
 

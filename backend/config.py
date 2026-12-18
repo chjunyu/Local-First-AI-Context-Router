@@ -9,7 +9,7 @@ load_dotenv()
 class Settings:
     upstream_mode: str = os.getenv("UPSTREAM_MODE", "mock").lower()
     ollama_base_url: str = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
-    local_model: str = os.getenv("LOCAL_MODEL", "qwen2.5:1.5b")
+    local_model: str = os.getenv("LOCAL_MODEL", "llama3.2:1b")
 
     cloud_base_url: str = os.getenv("CLOUD_BASE_URL", "https://api.openai.com/v1").rstrip("/")
     cloud_api_key: str = os.getenv("CLOUD_API_KEY", "")

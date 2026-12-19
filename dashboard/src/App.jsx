@@ -80,9 +80,31 @@ function TokenComparisonChart({ events }) {
   )
 }
 
+const PRESET_PROMPTS = [
+  {
+    label: '含完整隐私 (姓名/手机/银行卡/密钥)',
+    text: '请帮我分析这条告警：联系人: 张三，手机 13812345678，银行卡 4532015112830366，服务器 10.20.30.40，API Key: sk-proj-demo1234567890abcdef。',
+  },
+  {
+    label: '简单翻译 (走本地 llama3.2:1b)',
+    text: '把“端云协同语义路由网关”翻译成英文。',
+  },
+  {
+    label: '复杂报错 + 重复日志 (压缩上云)',
+    text:
+      '请帮我 debug 这段报错，负责人: 李四，服务器 192.168.1.88，API Key: sk-proj-abcdef1234567890abcdef\n' +
+      Array(8).fill('ERROR ConnectionResetError connecting to 192.168.1.88:5432').join('\n') +
+      '\n```python\nasync def fetch():\n    raise ConnectionResetError()\n```',
+  },
+]
+
 export default function App() {
   const { summary, wsConnected, upstreamMode, runningDemo, runDemoBurst } = useRouterMetrics()
   const [selectedId, setSelectedId] = useState(null)
+  const [promptInput, setPromptInput] = useState(PRESET_PROMPTS[0].text)
+  const [sendingPrompt, setSendingPrompt] = useState(false)
+  const [streamReply, setStreamReply] = useState('')
+  const [streamError, setStreamError] = useState('')
 
   const recentDesc = useMemo(
     () => [...(summary.recent_events || [])].reverse(),
@@ -94,6 +116,66 @@ export default function App() {
       setSelectedId(recentDesc[0].request_id)
     }
   }, [recentDesc, selectedId])
+
+  const handleSendPlayground = async () => {
+    const content = promptInput.trim()
+    if (!content || sendingPrompt) return
+    setSendingPrompt(true)
+    setStreamReply('')
+    setStreamError('')
+
+    try {
+      const res = await fetch('/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'auto',
+          messages: [{ role: 'user', content }],
+          stream: true,
+        }),
+      })
+      if (!res.ok || !res.body) {
+        throw new Error(`HTTP ${res.status}`)
+      }
+
+      const reader = res.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      let latestId = null
+
+      while (true) {
+        const { value, done } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split('\n')
+        buffer = lines.pop() || ''
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim()
+          if (!line.startsWith('data:')) continue
+          const dataStr = line.slice(5).trim()
+          if (dataStr === '[DONE]') continue
+          try {
+            const parsed = JSON.parse(dataStr)
+            if (parsed.id && !latestId) {
+              latestId = parsed.id
+              setSelectedId(parsed.id)
+            }
+            const delta = parsed.choices?.[0]?.delta?.content
+            if (delta) {
+              setStreamReply((prev) => prev + delta)
+            }
+          } catch {
+            // ignore partial JSON line
+          }
+        }
+      }
+    } catch (err) {
+      setStreamError(err?.message || '请求失败，请检查后端是否已启动')
+    } finally {
+      setSendingPrompt(false)
+    }
+  }
 
   const selectedEvent = useMemo(
     () => recentDesc.find((e) => e.request_id === selectedId) || recentDesc[0] || null,
@@ -132,6 +214,64 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      <section className="card playground-card">
+        <div className="card-title">
+          <span>实时隐私检测与对话测试 (Privacy Playground)</span>
+          <span style={{ fontSize: 12, color: 'var(--muted)', fontWeight: 400 }}>
+            输入任意含敏感信息的句子，实时查看脱敏效果与流式还原（Ctrl+Enter 发送）
+          </span>
+        </div>
+        <div className="preset-row">
+          {PRESET_PROMPTS.map((p) => (
+            <button
+              key={p.label}
+              type="button"
+              className="preset-btn"
+              onClick={() => setPromptInput(p.text)}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+        <div className="playground-form">
+          <textarea
+            className="playground-input"
+            value={promptInput}
+            onChange={(e) => setPromptInput(e.target.value)}
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                handleSendPlayground()
+              }
+            }}
+            placeholder="输入任意文本（可包含姓名、手机号、银行卡、IP、API Key 或报错日志）..."
+          />
+          <button
+            type="button"
+            className="btn"
+            style={{ minWidth: 132 }}
+            onClick={handleSendPlayground}
+            disabled={sendingPrompt || !promptInput.trim()}
+          >
+            {sendingPrompt ? '流式处理中...' : '发送并检测'}
+          </button>
+        </div>
+        {(streamReply || streamError) && (
+          <div className="playground-stream-box">
+            <div className="pane-label">
+              <span>网关流式还原输出 (Live SSE Stream)</span>
+              <span>已自动选中下方对比面板</span>
+            </div>
+            {streamError ? (
+              <div style={{ color: 'var(--rose)', fontSize: 13 }}>{streamError}</div>
+            ) : (
+              <div className="pane-content" style={{ maxHeight: 150 }}>
+                {streamReply}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
 
       <section className="kpi-grid">
         <div className="card">
